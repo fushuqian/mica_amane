@@ -10,6 +10,8 @@
 
 镜像地址：`kenzong/mica-amane:latest`（`linux/amd64`）
 
+架构说明、关键流程与改进清单见 [`ARCHITECTURE.md`](ARCHITECTURE.md)。
+
 ---
 
 ## 端口与目录
@@ -39,7 +41,7 @@
 ```yaml
 - /vol1/1000/media:/media             # 换成 NAS 真实媒体目录
 - /vol1/1000/downloads:/downloads     # 换成 NAS 真实下载目录（可删）
-- "9951:8000"                         # amane 端口，被占用就换
+- "9951:8000"                         # amane 端口，被占用就换（AMANE_PUBLIC_PORT 同步改）
 - "9950:8088"                         # 配置页端口，被占用就换
 ```
 
@@ -104,7 +106,7 @@ NAS 图形界面里要现场构建，用 [`compose.nas.yaml`](compose.nas.yaml)�
 | `CONSOLE_PASSWORD` | 留空 = 首次免密进向导；设置后以环境变量为准 | 否 |
 | `AMANE_TOKEN` | amane Token，留空由程序生成 | 否 |
 | `AMANE_SAFE_DIRS` | amane 可访问的媒体目录，默认 `/media` | 是 |
-| `AMANE_PUBLIC_PORT` | amane 对外端口，用于配置页「进入 amane」跳转，默认 8000；用 compose 时自动跟随 `AMANE_PORT` | 否 |
+| `AMANE_PUBLIC_PORT` | amane 对外端口，用于配置页「进入 amane」跳转，默认 8000；compose 模板会按实际映射设置（NAS 模板为 9951），改了映射要同步改这里 | 否 |
 | `SUB_USER_AGENT` | 订阅下载 UA，默认 `mihomo.party/v2.0.4 (clash.meta)` | 否 |
 | `BIND_ADDR` | 端口绑定地址，公网反代模式改 `127.0.0.1` | 否 |
 | `AMANE_PORT` / `PANEL_PORT` | 宿主机端口，默认 `8000` / `8088` | 否 |
@@ -163,6 +165,7 @@ NAS 图形界面里要现场构建，用 [`compose.nas.yaml`](compose.nas.yaml)�
 ├── update/state.json      # 已安装的热更新版本记录
 └── mihomo/
     ├── config.yaml        # 唯一配置，订阅写入这里
+    ├── config.yaml.bak    # 上次成功配置，热加载失败自动回滚
     ├── blocked_nodes.json # 节点屏蔽名单
     ├── credentials.json   # 登录凭据（PBKDF2 哈希，无明文）
     ├── onboarded.json     # 向导完成标记

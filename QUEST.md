@@ -18,6 +18,7 @@
 | Q-014 | 配置页改用 Mica UI 设计语言，支持明暗双主题与本地持久化 | 已完成 | 中 | 2026-10-28 |
 | Q-015 | 按 MICA-UI.md 规范重写界面：Hero + `mh-grid` 三列卡片 + `.mh-card__head/desc/foot` 结构 + `.mh-table` 更新表 + `.is-*` 状态类 | 已完成 | 中 | 2026-10-29 |
 | Q-016 | 取消手工配置 `CLASH_SECRET`：容器首次启动自动生成随机密钥存 `/data/mihomo/clash_secret`（0600、界面不展示），每次启动同步进 `config.yaml`；订阅内自带的 secret 一律被覆盖 | 已完成 | 高 | 2026-10-29 |
+| Q-017 | 第一轮稳定性修复：配置保存前 `mihomo -t` 语义校验 + `.bak` 自动回滚；强制 mixed-port/external-controller/allow-lan；YAML 接口隐藏 secret；修正 NAS 模板端口；补后端测试与 CI | 已完成 | 高 | 2026-12-01 |
 
 ## 部署信息
 

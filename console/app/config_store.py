@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import tempfile
 from datetime import datetime, timezone
@@ -17,6 +18,7 @@ DATA_DIR = Path(os.environ.get("CONSOLE_DATA_DIR", "/data"))
 # 这样 PUT /configs 的路径白名单才允许热加载。
 CONSOLE_DIR = DATA_DIR / "mihomo"
 MIHOMO_YAML = CONSOLE_DIR / "config.yaml"
+MIHOMO_BACKUP = CONSOLE_DIR / "config.yaml.bak"
 BLOCKED_JSON = CONSOLE_DIR / "blocked_nodes.json"
 CREDENTIALS_JSON = CONSOLE_DIR / "credentials.json"
 ONBOARDED_JSON = CONSOLE_DIR / "onboarded.json"
@@ -44,7 +46,11 @@ def ensure_dir() -> None:
 
 
 def normalize(text: str, secret: str, mixed_port: int = 7890, api_port: int = 9090) -> str:
-    """校验 YAML，并只补齐缺失的关键字段，不覆盖用户已有配置。"""
+    """校验 YAML，并强制写入控制台依赖的关键字段。
+
+    mixed-port / external-controller 是配置页与 amane 的固定对接点，订阅里自带的
+    值必须覆盖，否则会出现「内核启动正常但控制台/amane 连不上」的隐蔽故障。
+    """
     try:
         data = yaml.safe_load(text)
     except yaml.YAMLError as exc:
@@ -55,26 +61,76 @@ def normalize(text: str, secret: str, mixed_port: int = 7890, api_port: int = 90
     if not data:
         raise ValueError("配置内容为空")
 
-    data.setdefault("external-controller", f"0.0.0.0:{api_port}")
+    data["external-controller"] = f"0.0.0.0:{api_port}"
     # 密钥由容器统一生成，订阅里自带的一律覆盖，避免内核与配置页对不上导致 401
     data["secret"] = secret
-    data.setdefault("mixed-port", mixed_port)
-    data.setdefault("allow-lan", False)
+    data["mixed-port"] = mixed_port
+    data["allow-lan"] = False
 
     return yaml.safe_dump(data, allow_unicode=True, sort_keys=False, default_flow_style=False)
 
 
-def save(text: str) -> None:
+def mask_secret(text: str, placeholder: str = "***") -> str:
+    """返回把 secret 替换成占位符的配置文本，供只读接口展示。"""
+    line = f"secret: {json.dumps(placeholder)}"
+    if re.search(r"(?m)^secret:", text):
+        return re.sub(r"(?m)^secret:.*$", line, text, count=1)
+    return text.rstrip("\n") + "\n" + line + "\n"
+
+
+def _write_text(path: Path, text: str, mode: int) -> None:
     ensure_dir()
-    fd, tmp = tempfile.mkstemp(dir=CONSOLE_DIR, prefix=".mihomo-", suffix=".yaml")
+    fd, tmp = tempfile.mkstemp(dir=CONSOLE_DIR, prefix=f".{path.name}-", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(text)
-        os.chmod(tmp, 0o644)
-        os.replace(tmp, MIHOMO_YAML)
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
     finally:
         if os.path.exists(tmp):
             os.unlink(tmp)
+
+
+def save(text: str) -> None:
+    _write_text(MIHOMO_YAML, text, 0o644)
+
+
+def write_candidate(text: str) -> Path:
+    """把待启用配置写到 mihomo 的 home 目录，便于 `mihomo -t` 与热加载校验。"""
+    ensure_dir()
+    fd, name = tempfile.mkstemp(dir=CONSOLE_DIR, prefix=".candidate-", suffix=".yaml")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        os.chmod(name, 0o600)
+    except Exception:
+        os.unlink(name)
+        raise
+    return Path(name)
+
+
+def commit_candidate(candidate: Path) -> None:
+    os.chmod(candidate, 0o644)
+    os.replace(candidate, MIHOMO_YAML)
+
+
+def backup_config() -> Path | None:
+    """保存当前配置副本，供热加载失败时回滚。"""
+    try:
+        text = MIHOMO_YAML.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    _write_text(MIHOMO_BACKUP, text, 0o644)
+    return MIHOMO_BACKUP
+
+
+def restore_config() -> bool:
+    try:
+        text = MIHOMO_BACKUP.read_text(encoding="utf-8")
+    except OSError:
+        return False
+    _write_text(MIHOMO_YAML, text, 0o644)
+    return True
 
 
 def load() -> str | None:

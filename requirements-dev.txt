@@ -1,0 +1,2 @@
+-r console/requirements.txt
+pytest>=8

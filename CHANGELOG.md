@@ -1,5 +1,20 @@
 # 变更记录
 
+## 2026-12-02
+
+- 完成 A 路线本地 Docker 部署验证：用当前源码构建 `amane-stack:local`，全新 `data/` 启动后容器 healthy，supervisord 下 `amane` / `console` / `mihomo` 均为 RUNNING；`/healthz` 与 `/api/status` 正常，amane `0.31.0`、mihomo `v1.19.27` 在线；宿主机只发布 `8000` / `8088`，`7890` / `9090` 仅容器内监听。
+- 实测通过：首启免密向导状态、表单登录与 cookie、未登录 401、amane 出网代理开关、mihomo 模式切换、YAML 接口 secret 打码、订阅导入及 `mixed-port` / `external-controller` / `allow-lan` / `secret` 强制覆盖、mihomo 服务开关、重启后配置持久化与三个进程自动恢复。测试后已恢复空向导与最小配置。
+- 本地 Docker Hub 直连不可用时的构建办法：先从 DaoCloud 镜像拉取 `alpine:3`、`python:3.14-slim`、`docker/dockerfile:1` 并 tag 回原名，再执行 `docker compose -f compose.yaml -f compose.build.yaml build`；否则 BuildKit 会卡在拉取 Dockerfile frontend 或基础镜像。
+
+## 2026-12-01
+
+- 配置保存增加语义校验与自动回滚：写入前用 `mihomo -t -d <home> -f <candidate>` 测试候选配置；通过后先备份为 `config.yaml.bak` 再替换，热加载/重启仍失败时自动恢复旧配置并重新加载。无 mihomo 二进制的本地环境会跳过 `-t`，不阻塞开发。
+- `config_store.normalize()` 改为强制写入 `mixed-port: 7890`、`external-controller: 0.0.0.0:9090`、`allow-lan: false`，避免订阅自带端口/控制器导致 amane 或配置页连不上内核。
+- `GET /api/mihomo/yaml` 不再返回真实 `secret`，替换为 `***` 并返回 `secret_masked: true`；保存时仍由 `normalize()` 写入容器密钥。
+- `compose.pull.yaml` 的 `AMANE_PUBLIC_PORT` 恢复为 `9951`，与 `9951:8000` 映射一致，「进入 amane」默认可用。
+- 新增 `tests/` 后端测试（17 项，覆盖配置校验/回滚、secret 打码、登录、鉴权、订阅 URL 校验等）、`requirements-dev.txt`、`pytest.ini` 与 `.github/workflows/ci.yml`。
+- 新增 `ARCHITECTURE.md`：整理运行拓扑、代码结构、鉴权/向导/配置/更新等关键流程，并给出 P0/P1/P2 改进清单与迭代顺序；README 增加入口链接。
+
 ## 2026-10-29
 
 - NAS 纯镜像版模板 `compose.pull.yaml` 对齐实际部署：容器名 `mica-amane`、配置页 `9950:8088`、amane `9951:8000`，`AMANE_PUBLIC_PORT` 保持 amane 默认对外端口 `8000`（宿主端口不同则在配置页卡片里改端口）；`AMANE_SAFE_DIRS` 与卷挂载增加 `/downloads`，媒体路径保持占位；README 步骤同步。

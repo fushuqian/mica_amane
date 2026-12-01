@@ -23,3 +23,5 @@
 - 本仓库默认分支是 `master`，调 GitHub API 取最新提交不能写死 `/commits/main`（会 422），用 `/commits?per_page=1`。
 - 配置页自更新：supervisord 用启动脚本判断 `/data/app/console/.ready` 决定加载路径；`/opt/console` 与其 venv 必须 chown 给 appuser，否则新依赖装不进去；替换前把旧目录改名备份，失败可回滚。
 - HTTP 头只允许 ASCII：`CLASH_SECRET` 若含中文（如照抄 compose 模板的「请替换为随机长串」），httpx 构造 `Authorization` 头时抛 `UnicodeEncodeError`，接口直接 500 且响应体是没有原因的 `Internal Server Error`。密钥一律用 `secrets.token_hex(32)` 自动生成，杜绝手填。
+- 国内 WSL 若 Docker Hub 直连超时，本地构建会先卡在 `# syntax=docker/dockerfile:1` 的 frontend 拉取，再卡基础镜像。可先从 `docker.m.daocloud.io` 拉 `library/alpine:3`、`library/python:3.14-slim`、`docker/dockerfile:1`，分别 tag 回 `alpine:3`、`python:3.14-slim`、`docker/dockerfile:1`，BuildKit 就会使用本地镜像继续构建。
+- 通过 root 的 cron 执行 Docker 命令可以绕过当前 shell 未刷新 `docker` 附加组的问题：cron 启动用户任务时会按 `/etc/group` 调用 initgroups，子进程自然带上 `docker` 组；仅用于本地排障，验证完应删除临时 crontab 与 runner。

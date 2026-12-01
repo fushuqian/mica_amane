@@ -614,7 +614,13 @@ async def get_yaml():
         exists = False
     else:
         exists = True
-    return {"content": content, "exists": exists, "path": str(store.MIHOMO_YAML)}
+    # 只读接口不回传真实密钥；保存时 normalize() 会重新写入容器内的值
+    return {
+        "content": store.mask_secret(content),
+        "exists": exists,
+        "path": str(store.MIHOMO_YAML),
+        "secret_masked": True,
+    }
 
 
 class YamlBody(BaseModel):
@@ -638,7 +644,7 @@ async def _apply_mihomo_config() -> None:
             await c.service_control("mihomo", "restart")
         except c.SupervisorError as exc:
             raise HTTPException(
-                502, f"配置已保存，但 mihomo 未运行且重启失败：{exc}"
+                502, f"配置已写入，但 mihomo 未运行且重启失败：{exc}"
             ) from exc
         for _ in range(20):
             await asyncio.sleep(0.5)
@@ -648,8 +654,76 @@ async def _apply_mihomo_config() -> None:
             except httpx.HTTPError:
                 continue
     raise HTTPException(
-        502, f"配置已保存，但{last}。请查看容器日志里 mihomo 的报错"
+        502, f"配置已写入，但{last}。请查看容器日志里 mihomo 的报错"
     )
+
+
+def _mihomo_binary() -> str | None:
+    override = os.environ.get("CONSOLE_MIHOMO_BIN", "").strip()
+    candidates = [override] if override else []
+    candidates.extend(
+        [
+            str(c.DATA_DIR / "mihomo" / "bin" / "mihomo"),
+            "/usr/local/bin/mihomo",
+        ]
+    )
+    for item in candidates:
+        if item and os.path.isfile(item) and os.access(item, os.X_OK):
+            return item
+    return None
+
+
+def _test_mihomo_config(candidate: Path) -> None:
+    """用 mihomo 自带的 -t 做语义校验；镜像里没有内核时跳过，方便本地开发。"""
+    binary = _mihomo_binary()
+    if not binary:
+        return
+    try:
+        out = subprocess.run(
+            [binary, "-t", "-d", str(store.CONSOLE_DIR), "-f", str(candidate)],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise HTTPException(400, f"配置测试无法执行：{exc}") from exc
+    if out.returncode != 0:
+        lines = (out.stderr or out.stdout or "").strip().splitlines()[-8:]
+        detail = " / ".join(lines) or f"退出码 {out.returncode}"
+        raise HTTPException(400, f"配置测试未通过：{detail}")
+
+
+async def _save_and_apply(normalized: str) -> None:
+    """先测试候选配置，再替换并热加载；失败时恢复上一份配置。"""
+    candidate = store.write_candidate(normalized)
+    try:
+        await asyncio.to_thread(_test_mihomo_config, candidate)
+        backup = store.backup_config()
+        store.commit_candidate(candidate)
+        candidate = None
+        try:
+            await _apply_mihomo_config()
+        except HTTPException as exc:
+            if backup is None:
+                raise HTTPException(
+                    exc.status_code, f"{exc.detail}；没有可回滚的旧配置"
+                ) from exc
+            if not store.restore_config():
+                raise HTTPException(
+                    exc.status_code, f"{exc.detail}；回滚旧配置失败"
+                ) from exc
+            try:
+                await _apply_mihomo_config()
+            except HTTPException:
+                # 回滚后仍加载失败时保留原始错误，至少旧文件已经恢复
+                pass
+            raise HTTPException(
+                exc.status_code, f"{exc.detail}；已回滚到上一份配置"
+            ) from exc
+    finally:
+        if candidate is not None:
+            candidate.unlink(missing_ok=True)
 
 
 @app.post("/api/mihomo/yaml")
@@ -659,8 +733,7 @@ async def save_yaml(body: YamlBody):
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
 
-    store.save(normalized)
-    await _apply_mihomo_config()
+    await _save_and_apply(normalized)
     return {"ok": True, "path": str(store.MIHOMO_YAML)}
 
 
@@ -684,8 +757,7 @@ async def import_subscription(body: SubBody):
     except ValueError as exc:
         raise HTTPException(400, f"订阅内容无效：{exc}") from exc
 
-    store.save(normalized)
-    await _apply_mihomo_config()
+    await _save_and_apply(normalized)
     return {"ok": True, "path": str(store.MIHOMO_YAML)}
 
 

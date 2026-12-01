@@ -29,6 +29,7 @@
 - `/data/amane`：amane 数据（SQLite、token、resources、plugins）
 - `/data/mihomo`：mihomo 工作目录，`-d` 指向这里
   - `config.yaml`：唯一配置，首页订阅写入此处，重启后仍生效
+  - `config.yaml.bak`：上次成功配置的备份，热加载失败时自动回滚
   - `clash_secret`：Clash API 密钥，自动生成，权限 600，界面不展示
   - `blocked_nodes.json`：首页节点屏蔽名单
   - `credentials.json`：配置页登录凭据（用户名 + PBKDF2 哈希 + 盐，权限 600）
