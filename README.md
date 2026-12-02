@@ -7,8 +7,12 @@
 - 代理端口 `7890` 与 Clash API `9090` 只在容器内，不对宿主机开放
 - 首次启动免密进入 6 步配置向导，完成后启用登录保护
 - 订阅、节点屏蔽、登录凭据、amane 数据库全部持久化在 `/data`，重启不丢
+- 保存订阅 / YAML 前用 `mihomo -t` 做语义校验，失败自动回滚到 `config.yaml.bak`
+- 只读 YAML 接口隐藏 Clash API 密钥；`mixed-port` / `external-controller` / `allow-lan` 由程序强制
 
 镜像地址：`kenzong/mica-amane:latest`（`linux/amd64`）
+
+镜像由 GitHub Actions 在 `master` 更新时自动构建，同时推送 `latest` 和对应 commit tag。需要固定版本时，把 Compose 里的 `image` 改成 `kenzong/mica-amane:<commit-sha>`。
 
 架构说明、关键流程与改进清单见 [`ARCHITECTURE.md`](ARCHITECTURE.md)。
 
@@ -34,22 +38,35 @@
 
 适合飞牛 fnOS、群晖、威联通等带 Compose 图形界面的 NAS。
 
-1. 在 Docker → Compose 里新建项目
+1. 在 Docker → Compose 里新建项目，项目目录建议固定，例如 `/volume1/docker/mica-amane`
 2. 粘贴 [`compose.pull.yaml`](compose.pull.yaml) 的内容
-3. 按需修改（媒体/下载目录、端口）：
+3. 至少修改数据目录、媒体目录和端口：
 
 ```yaml
-- /vol1/1000/media:/media             # 换成 NAS 真实媒体目录
-- /vol1/1000/downloads:/downloads     # 换成 NAS 真实下载目录（可删）
-- "9951:8000"                         # amane 端口，被占用就换（AMANE_PUBLIC_PORT 同步改）
-- "9950:8088"                         # 配置页端口，被占用就换
+- /volume1/docker/mica-amane/data:/data   # 建议写绝对路径，必须持久化
+- /vol1/1000/media:/media                 # 换成 NAS 真实媒体目录
+- /vol1/1000/downloads:/downloads         # 可删；删了同步把 AMANE_SAFE_DIRS 改成 /media
+- "9951:8000"                             # amane 宿主端口，被占用就换（AMANE_PUBLIC_PORT 同步改）
+- "9950:8088"                             # 配置页宿主端口，被占用就换
 ```
 
-4. 启动项目，打开 `http://NAS_IP:9950`
+4. 启动并验证：
 
-环境变量、端口、卷挂载都已经写在 Compose 里，不需要手工配。
+```bash
+docker compose pull
+docker compose up -d
+docker compose ps
 
-> 国内 NAS 直连 Docker Hub 可能超时，先在 NAS 设置里配「镜像加速」或给 Docker 配代理。
+docker exec mica-amane supervisorctl -c /etc/supervisor/supervisord.conf status
+curl -fsS http://127.0.0.1:9950/healthz
+curl -fsS http://127.0.0.1:9950/api/status
+```
+
+打开 `http://NAS_IP:9950`。首次进入免密向导，设置管理员账号后启用登录保护。
+
+环境变量、端口、卷挂载都已经写在 Compose 里，不需要手工配。不要额外映射 `7890` / `9090`，它们只在容器内使用。
+
+> 国内 NAS 直连 Docker Hub 可能超时，先在 NAS 设置里配「镜像加速」或给 Docker 配代理。镜像已经发布在 `kenzong/mica-amane:latest`，NAS 只需要能拉取该镜像。
 
 ---
 
@@ -95,6 +112,21 @@ NAS 图形界面里要现场构建，用 [`compose.nas.yaml`](compose.nas.yaml)�
 
 构建需要访问 `ghcr.io` 拉取 amane 官方镜像与 mihomo 二进制；构建阶段 apt 与 pip 已配阿里云镜像。
 
+如果 Docker Hub 直连超时，构建会卡在 `# syntax=docker/dockerfile:1` 或基础镜像。可先从镜像加速拉取并 tag 回原名再构建：
+
+```bash
+docker pull docker.m.daocloud.io/library/alpine:3
+docker tag docker.m.daocloud.io/library/alpine:3 alpine:3
+
+docker pull docker.m.daocloud.io/library/python:3.14-slim
+docker tag docker.m.daocloud.io/library/python:3.14-slim python:3.14-slim
+
+docker pull docker.m.daocloud.io/docker/dockerfile:1
+docker tag docker.m.daocloud.io/docker/dockerfile:1 docker/dockerfile:1
+```
+
+也可以直接给 Docker daemon 配镜像加速/代理。
+
 ---
 
 ## 环境变量
@@ -129,14 +161,14 @@ NAS 图形界面里要现场构建，用 [`compose.nas.yaml`](compose.nas.yaml)�
 
 设置密码后浏览器会要求重新登录。已有环境变量密码的部署可以选择「沿用当前密码完成」。
 
-向导完成标记在 `/data/mihomo/onboarded.json`，删除它再刷新页面即可重新触发。顶栏「设置向导」也能随时重开。
+向导完成标记在 `/data/mihomo/onboarded.json`。需要重新跑向导时，删除该文件后刷新页面即可；如果已经设置过账号，建议先确认当前登录凭据可用。
 
 ---
 
 ## 配置页功能
 
 - amane 与 mihomo 的运行状态
-- 明暗双主题，顶栏圆形按钮切换，选择持久化
+- 明暗双主题：头像菜单 →「主题」→ 迷雾（浅色）/ 深沉（深色），选择持久化
 - amane 对外端口设置（与「进入 amane」跳转联动）
 - amane 出网代理开关
 - amane Token 展示与一键复制（默认打码，点「显示」查看）
@@ -144,7 +176,9 @@ NAS 图形界面里要现场构建，用 [`compose.nas.yaml`](compose.nas.yaml)�
 - mihomo 模式切换（规则 / 全局 / 直连）
 - 当前节点切换、延迟测速、节点屏蔽
 - 订阅导入（写入 `config.yaml` 并热加载，重启依然生效）
-- 更新检查与一键更新：
+- 配置保存前用 `mihomo -t` 校验；失败不覆盖旧配置，热加载失败自动回滚到 `config.yaml.bak`
+- YAML 只读接口把 `secret` 替换为 `***`，不把 Clash API 密钥返回给浏览器
+- 顶栏「更新」页提供检查与一键更新：
   - **程序本体**：从 GitHub 仓库下载最新提交的 `console/` 源码，热替换到 `/data/app/console` 后自动重启配置页
   - **mihomo**：从 GitHub Release 下载最新 `mihomo-linux-amd64` 内核，装到 `/data/mihomo/bin` 并重启内核（镜像内置版本不动，可随时删掉覆盖版本回退）
   - **amane**：上游只提供 CLI 二进制和 Docker 镜像，服务端无法单独热更，需随镜像更新
@@ -176,14 +210,26 @@ NAS 图形界面里要现场构建，用 [`compose.nas.yaml`](compose.nas.yaml)�
 
 升级方式：
 
-1. 配置页「更新」卡片（推荐）：程序本体与 mihomo 直接点「更新」，无需命令行
+1. 配置页顶栏「更新」页（推荐）：程序本体与 mihomo 直接点「更新」，无需命令行
 2. 整体升级（含 amane）：
+
 ```bash
+# 升级前备份数据
+cp -a data "data.backup-$(date +%Y%m%d-%H%M%S)"
+
 docker compose pull
-docker compose up -d
+docker compose up -d --force-recreate
+docker compose ps
 ```
 
-回退：删掉 `/data/app/console`（程序本体）或 `/data/mihomo/bin/mihomo`（内核）后重启容器，即回到镜像内置版本。
+升级后建议再检查一次：
+
+```bash
+docker exec mica-amane supervisorctl -c /etc/supervisor/supervisord.conf status
+curl -fsS http://127.0.0.1:9950/api/status
+```
+
+回退：删掉 `/data/app/console`（程序本体）或 `/data/mihomo/bin/mihomo`（内核）后重启容器，即回到镜像内置版本；也可以把 Compose 镜像改回上一个 commit tag 后重建。
 
 手动运行的容器：拉新镜像后删掉旧容器，用同样的挂载和参数重新运行即可，`/data` 里的数据不会动。
 
@@ -209,6 +255,23 @@ sudo chown -R 1000:1000 /path/to/data /path/to/media
 
 **订阅导入失败？**
 部分机场按 User-Agent 放行，调整 `SUB_USER_AGENT`；部分订阅服务器慢速滴流，超过 30 秒会超时。
+
+**保存订阅 / YAML 提示配置测试未通过？**
+写入前会执行 `mihomo -t` 语义校验，失败时不会覆盖当前配置；如果热加载失败，会自动恢复 `config.yaml.bak`。先看配置页返回的具体报错，再看：
+
+```bash
+docker compose logs --tail=200 stack
+```
+
+**本地运行后端测试？**
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r requirements-dev.txt
+.venv/bin/python -m pytest -q
+```
+
+当前后端回归测试覆盖配置校验/回滚、secret 打码、登录鉴权、订阅 URL 校验和健康检查等。
 
 ---
 
